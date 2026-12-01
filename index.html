@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WMRJ Members – US Heat Map</title>
+  <meta name="description" content="Interactive choropleth heat map showing WMRJ member distribution across US states from the Dirksen spreadsheet." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0a0e1a;
+      --surface: #111827;
+      --surface2: #1a2235;
+      --border: rgba(255,255,255,0.08);
+      --text: #e2e8f0;
+      --text-muted: #64748b;
+      --accent: #6366f1;
+      --accent2: #8b5cf6;
+    }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    header {
+      width: 100%;
+      background: linear-gradient(135deg, #0f172a 0%, #1a1040 50%, #0f172a 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 2rem 2rem 1.5rem;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+    header::before {
+      content: '';
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse 60% 80% at 50% -20%, rgba(99,102,241,0.25) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    header h1 {
+      font-size: clamp(1.6rem, 3.5vw, 2.6rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, #e2e8f0 0%, #a78bfa 50%, #818cf8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      position: relative;
+    }
+    header p { margin-top: .5rem; color: var(--text-muted); font-size: .95rem; position: relative; }
+    .stats-bar {
+      display: flex; justify-content: center; gap: 2rem; flex-wrap: wrap;
+      margin: 1.5rem auto 0; max-width: 900px; position: relative;
+    }
+    .stat-pill {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: .4rem 1.2rem;
+      font-size: .85rem; font-weight: 500;
+    }
+    .stat-pill span { color: #a78bfa; font-weight: 700; }
+
+    main {
+      width: 100%; max-width: 1250px;
+      padding: 2rem 1.5rem 4rem;
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      gap: 1.5rem;
+      align-items: start;
+    }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+
+    .map-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 1.5rem;
+      padding: 1.5rem 1rem;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    .map-wrap::after {
+      content: '';
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse 50% 40% at 50% 0%, rgba(99,102,241,0.08) 0%, transparent 60%);
+      pointer-events: none; border-radius: inherit;
+    }
+    #map-svg {
+      width: 100%; height: auto; display: block;
+    }
+    #map-svg .state {
+      stroke: rgba(255,255,255,0.14);
+      stroke-width: 0.6;
+      transition: filter 0.2s ease, opacity 0.2s ease;
+      cursor: pointer;
+    }
+    #map-svg .state:hover {
+      filter: brightness(1.5) drop-shadow(0 0 8px rgba(167,139,250,0.65));
+    }
+    #map-svg .state-label {
+      font-family: 'Inter', sans-serif;
+      font-size: 7px;
+      font-weight: 600;
+      fill: rgba(255,255,255,0.75);
+      pointer-events: none;
+      text-anchor: middle;
+      dominant-baseline: middle;
+    }
+
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      background: rgba(10, 14, 26, 0.92);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(167,139,250,0.4);
+      border-radius: .75rem;
+      padding: .75rem 1.1rem;
+      font-size: .85rem;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+      z-index: 999;
+      transition: opacity 0.15s ease;
+      opacity: 0;
+      max-width: 220px;
+    }
+    #tooltip .tt-state  { font-weight: 700; font-size: 1rem; color: #a78bfa; }
+    #tooltip .tt-count  { color: var(--text); margin-top: .25rem; }
+    #tooltip .tt-pct    { color: var(--text-muted); font-size: .78rem; margin-top: .15rem; }
+    #tooltip .tt-rank   { color: var(--text-muted); font-size: .78rem; }
+
+    .legend-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 1.5rem;
+      padding: 1.5rem;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+    }
+    .legend-wrap h2 { font-size: 1rem; font-weight: 700; margin-bottom: 1rem; }
+    .legend-gradient {
+      height: 14px; border-radius: 999px;
+      background: linear-gradient(90deg, #1e3a5f 0%, #2e86c1 20%, #2ecc71 40%, #f39c12 60%, #e67e22 78%, #c0392b 100%);
+      margin-bottom: .4rem;
+    }
+    .legend-labels {
+      display: flex; justify-content: space-between;
+      font-size: .72rem; color: var(--text-muted); margin-bottom: 1.5rem;
+    }
+    .legend-wrap h3 {
+      font-size: .82rem; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: .08em; margin-bottom: .75rem;
+    }
+    .search-box {
+      display: flex; align-items: center; gap: .6rem;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: .6rem;
+      padding: .5rem .8rem;
+      margin-bottom: 1rem;
+    }
+    .search-box input {
+      background: none; border: none; outline: none;
+      color: var(--text); font-family: inherit; font-size: .88rem; flex: 1;
+    }
+    .search-box input::placeholder { color: var(--text-muted); }
+    .search-box svg { color: var(--text-muted); flex-shrink: 0; }
+    #top-list { list-style: none; max-height: 420px; overflow-y: auto; padding-right: 2px; }
+    #top-list::-webkit-scrollbar { width: 4px; }
+    #top-list::-webkit-scrollbar-track { background: transparent; }
+    #top-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+    #top-list li {
+      display: flex; align-items: center; gap: .55rem;
+      padding: .4rem .3rem;
+      border-bottom: 1px solid var(--border);
+      font-size: .86rem;
+      cursor: pointer;
+      border-radius: .4rem;
+      transition: background 0.15s;
+    }
+    #top-list li:last-child { border-bottom: none; }
+    #top-list li:hover { background: rgba(167,139,250,0.08); }
+    .rank-badge {
+      width: 22px; height: 22px; border-radius: 50%;
+      background: var(--surface2); border: 1px solid var(--border);
+      font-size: .68rem; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; color: var(--text-muted);
+    }
+    .rank-badge.gold   { background: rgba(234,179,8,.2);  border-color: #ca8a04; color: #fbbf24; }
+    .rank-badge.silver { background: rgba(148,163,184,.2);border-color: #94a3b8; color: #cbd5e1; }
+    .rank-badge.bronze { background: rgba(180,83,9,.2);   border-color: #b45309; color: #fb923c; }
+    .li-swatch { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+    .li-name  { flex: 1; font-weight: 500; }
+    .li-count { font-weight: 700; color: #a78bfa; }
+    .li-bar-wrap { width: 55px; height: 5px; background: var(--surface2); border-radius: 999px; overflow: hidden; }
+    .li-bar { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+    .no-match { color: var(--text-muted); font-style: italic; cursor: default !important; }
+    .no-match:hover { background: none !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>WMRJ Members Heat Map</h1>
+  <p>Member distribution across the United States — Dirksen Cohort</p>
+  <div class="stats-bar">
+    <div class="stat-pill">Total Members <span id="stat-total">—</span></div>
+    <div class="stat-pill">States Represented <span id="stat-states">—</span></div>
+    <div class="stat-pill">Top State <span id="stat-top">—</span></div>
+  </div>
+</header>
+
+<div id="tooltip">
+  <div class="tt-state" id="tt-name"></div>
+  <div class="tt-count" id="tt-count"></div>
+  <div class="tt-pct"   id="tt-pct"></div>
+  <div class="tt-rank"  id="tt-rank"></div>
+</div>
+
+<main>
+  <div class="map-wrap">
+    <svg id="map-svg" viewBox="0 0 960 620" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+  <aside class="legend-wrap">
+    <h2>Member Density</h2>
+    <div class="legend-gradient"></div>
+    <div class="legend-labels"><span>Fewer</span><span>More</span></div>
+    <div class="search-box">
+      <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <input id="search" type="text" placeholder="Search a state…" autocomplete="off" />
+    </div>
+    <h3>All States</h3>
+    <ul id="top-list"></ul>
+  </aside>
+</main>
+
+<!-- D3 v7 + TopoJSON -->
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script>
+// ── Member data (counts per state FIPS code and abbreviation) ─────────────────
+const memberData = {
+  "01": {abbr:"AL", count:4},
+  "02": {abbr:"AK", count:2},
+  "04": {abbr:"AZ", count:3},
+  "05": {abbr:"AR", count:27},
+  "06": {abbr:"CA", count:43},
+  "08": {abbr:"CO", count:22},
+  "09": {abbr:"CT", count:4},
+  "10": {abbr:"DE", count:0},
+  "11": {abbr:"DC", count:8},
+  "12": {abbr:"FL", count:10},
+  "13": {abbr:"GA", count:8},
+  "15": {abbr:"HI", count:1},
+  "16": {abbr:"ID", count:2},
+  "17": {abbr:"IL", count:5},
+  "18": {abbr:"IN", count:1},
+  "19": {abbr:"IA", count:3},
+  "20": {abbr:"KS", count:0},
+  "21": {abbr:"KY", count:1},
+  "22": {abbr:"LA", count:1},
+  "23": {abbr:"ME", count:42},
+  "24": {abbr:"MD", count:11},
+  "25": {abbr:"MA", count:35},
+  "26": {abbr:"MI", count:4},
+  "27": {abbr:"MN", count:124},
+  "28": {abbr:"MS", count:2},
+  "29": {abbr:"MO", count:6},
+  "30": {abbr:"MT", count:4},
+  "31": {abbr:"NE", count:3},
+  "32": {abbr:"NV", count:0},
+  "33": {abbr:"NH", count:3},
+  "34": {abbr:"NJ", count:8},
+  "35": {abbr:"NM", count:2},
+  "36": {abbr:"NY", count:28},
+  "37": {abbr:"NC", count:8},
+  "38": {abbr:"ND", count:0},
+  "39": {abbr:"OH", count:12},
+  "40": {abbr:"OK", count:0},
+  "41": {abbr:"OR", count:12},
+  "42": {abbr:"PA", count:62},
+  "44": {abbr:"RI", count:1},
+  "45": {abbr:"SC", count:1},
+  "46": {abbr:"SD", count:0},
+  "47": {abbr:"TN", count:3},
+  "48": {abbr:"TX", count:9},
+  "49": {abbr:"UT", count:2},
+  "50": {abbr:"VT", count:62},
+  "51": {abbr:"VA", count:5},
+  "53": {abbr:"WA", count:15},
+  "54": {abbr:"WV", count:0},
+  "55": {abbr:"WI", count:4},
+  "56": {abbr:"WY", count:1},
+};
+
+const stateNames = {
+  AL:"Alabama", AK:"Alaska", AZ:"Arizona", AR:"Arkansas", CA:"California",
+  CO:"Colorado", CT:"Connecticut", DC:"Washington D.C.", DE:"Delaware",
+  FL:"Florida", GA:"Georgia", HI:"Hawaii", ID:"Idaho", IL:"Illinois",
+  IN:"Indiana", IA:"Iowa", KS:"Kansas", KY:"Kentucky", LA:"Louisiana",
+  ME:"Maine", MD:"Maryland", MA:"Massachusetts", MI:"Michigan", MN:"Minnesota",
+  MS:"Mississippi", MO:"Missouri", MT:"Montana", NE:"Nebraska", NV:"Nevada",
+  NH:"New Hampshire", NJ:"New Jersey", NM:"New Mexico", NY:"New York",
+  NC:"North Carolina", ND:"North Dakota", OH:"Ohio", OK:"Oklahoma", OR:"Oregon",
+  PA:"Pennsylvania", RI:"Rhode Island", SC:"South Carolina", SD:"South Dakota",
+  TN:"Tennessee", TX:"Texas", UT:"Utah", VT:"Vermont", VA:"Virginia",
+  WA:"Washington", WV:"West Virginia", WI:"Wisconsin", WY:"Wyoming"
+};
+
+// ── Color scale ───────────────────────────────────────────────────────────────
+const counts = Object.values(memberData).map(d => d.count);
+const maxCount = Math.max(...counts);
+
+function heatColor(count) {
+  if (!count || count === 0) return '#1e293b';
+  const t = Math.pow(count / maxCount, 0.42);
+  const stops = [
+    [0.00, [30, 58, 150]],
+    [0.08, [30, 100, 180]],
+    [0.18, [46, 140, 210]],
+    [0.32, [46, 200, 130]],
+    [0.50, [240, 180, 20]],
+    [0.68, [230, 126, 34]],
+    [0.82, [220, 60, 50]],
+    [1.00, [120, 30, 25]],
+  ];
+  for (let i = 1; i < stops.length; i++) {
+    const [t0, c0] = stops[i-1];
+    const [t1, c1] = stops[i];
+    if (t <= t1) {
+      const f = (t - t0) / (t1 - t0);
+      const r = Math.round(c0[0] + (c1[0]-c0[0])*f);
+      const g = Math.round(c0[1] + (c1[1]-c0[1])*f);
+      const b = Math.round(c0[2] + (c1[2]-c0[2])*f);
+      return `rgb(${r},${g},${b})`;
+    }
+  }
+  return 'rgb(120,30,25)';
+}
+
+// ── Rank map ──────────────────────────────────────────────────────────────────
+const ranked = Object.values(memberData)
+  .filter(d => d.count > 0)
+  .sort((a,b) => b.count - a.count);
+const rankMap = {};
+ranked.forEach((d, i) => rankMap[d.abbr] = i + 1);
+
+const total = counts.reduce((a,b)=>a+b, 0);
+const statesWithMembers = ranked.length;
+
+// ── Tooltip helpers ───────────────────────────────────────────────────────────
+const tooltip = document.getElementById('tooltip');
+function showTooltip(e, abbr, count) {
+  const name = stateNames[abbr] || abbr;
+  const pct = total > 0 ? ((count/total)*100).toFixed(1) : 0;
+  const rank = rankMap[abbr];
+  document.getElementById('tt-name').textContent = name;
+  document.getElementById('tt-count').textContent = count
+    ? `${count} member${count !== 1 ? 's' : ''}`
+    : 'No members recorded';
+  document.getElementById('tt-pct').textContent = count ? `${pct}% of total members` : '';
+  document.getElementById('tt-rank').textContent = rank ? `Ranked #${rank} of ${statesWithMembers}` : '';
+  tooltip.style.opacity = '1';
+  tooltip.style.left = (e.clientX + 16) + 'px';
+  tooltip.style.top  = (e.clientY - 10) + 'px';
+}
+function hideTooltip() { tooltip.style.opacity = '0'; }
+window.addEventListener('scroll', hideTooltip);
+
+// ── Load TopoJSON and render ──────────────────────────────────────────────────
+const svg = d3.select('#map-svg');
+const width = 960, height = 620;
+
+const projection = d3.geoAlbersUsa()
+  .scale(1280)
+  .translate([width / 2, height / 2]);
+
+const path = d3.geoPath().projection(projection);
+
+fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
+  .then(r => r.json())
+  .then(us => {
+    const states = topojson.feature(us, us.objects.states);
+
+    svg.selectAll('.state')
+      .data(states.features)
+      .join('path')
+      .attr('class', 'state')
+      .attr('d', path)
+      .attr('fill', d => {
+        const info = memberData[d.id.toString().padStart(2,'0')];
+        return heatColor(info ? info.count : 0);
+      })
+      .attr('id', d => {
+        const info = memberData[d.id.toString().padStart(2,'0')];
+        return info ? `state-${info.abbr}` : null;
+      })
+      .on('mousemove', function(event, d) {
+        const info = memberData[d.id.toString().padStart(2,'0')];
+        if (info) showTooltip(event, info.abbr, info.count);
+      })
+      .on('mouseleave', hideTooltip);
+
+    // Add state abbreviation labels for larger states
+    const labelMinArea = 8000;
+    svg.selectAll('.state-label')
+      .data(states.features)
+      .join('text')
+      .attr('class', 'state-label')
+      .attr('transform', d => {
+        const c = path.centroid(d);
+        return c && !isNaN(c[0]) ? `translate(${c})` : 'translate(-999,-999)';
+      })
+      .text(d => {
+        const info = memberData[d.id.toString().padStart(2,'0')];
+        if (!info) return '';
+        const bounds = path.bounds(d);
+        const w = bounds[1][0] - bounds[0][0];
+        const h = bounds[1][1] - bounds[0][1];
+        return (w > 22 && h > 14) ? info.abbr : '';
+      })
+      .attr('opacity', 0.85);
+
+    buildSidebar();
+    updateStats();
+  })
+  .catch(err => {
+    console.error('Failed to load map data:', err);
+    svg.append('text')
+      .attr('x', 480).attr('y', 310)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#64748b')
+      .text('Map unavailable — check network connection');
+  });
+
+// ── Stats bar ─────────────────────────────────────────────────────────────────
+function updateStats() {
+  document.getElementById('stat-total').textContent = total;
+  document.getElementById('stat-states').textContent = statesWithMembers;
+  const top = ranked[0];
+  document.getElementById('stat-top').textContent = top
+    ? `${stateNames[top.abbr] || top.abbr} (${top.count})`
+    : '—';
+}
+
+// ── Sidebar list ──────────────────────────────────────────────────────────────
+function buildSidebar(filter = '') {
+  const list = document.getElementById('top-list');
+  list.innerHTML = '';
+
+  const allByCount = Object.values(memberData)
+    .filter(d => d.count > 0)
+    .sort((a,b) => b.count - a.count);
+
+  const filtered = allByCount.filter(d => {
+    const name = (stateNames[d.abbr] || d.abbr).toLowerCase();
+    return name.includes(filter.toLowerCase()) || d.abbr.toLowerCase().includes(filter.toLowerCase());
+  });
+
+  if (filtered.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'no-match';
+    li.textContent = 'No states match.';
+    list.appendChild(li);
+    return;
+  }
+
+  filtered.forEach(d => {
+    const globalRank = rankMap[d.abbr];
+    const li = document.createElement('li');
+
+    const badge = document.createElement('div');
+    badge.className = 'rank-badge' +
+      (globalRank === 1 ? ' gold' : globalRank === 2 ? ' silver' : globalRank === 3 ? ' bronze' : '');
+    badge.textContent = globalRank;
+
+    const swatch = document.createElement('div');
+    swatch.className = 'li-swatch';
+    swatch.style.background = heatColor(d.count);
+
+    const name = document.createElement('span');
+    name.className = 'li-name';
+    name.textContent = stateNames[d.abbr] || d.abbr;
+
+    const countEl = document.createElement('span');
+    countEl.className = 'li-count';
+    countEl.textContent = d.count;
+
+    const barWrap = document.createElement('div');
+    barWrap.className = 'li-bar-wrap';
+    const bar = document.createElement('div');
+    bar.className = 'li-bar';
+    bar.style.width = `${(d.count / maxCount) * 100}%`;
+    barWrap.appendChild(bar);
+
+    li.append(badge, swatch, name, countEl, barWrap);
+
+    li.addEventListener('mouseenter', () => {
+      const p = document.getElementById(`state-${d.abbr}`);
+      if (p) p.style.filter = 'brightness(1.6) drop-shadow(0 0 10px rgba(167,139,250,0.75))';
+    });
+    li.addEventListener('mouseleave', () => {
+      const p = document.getElementById(`state-${d.abbr}`);
+      if (p) p.style.filter = '';
+    });
+
+    list.appendChild(li);
+  });
+}
+
+document.getElementById('search').addEventListener('input', e => buildSidebar(e.target.value));
+</script>
+</body>
+</html>
